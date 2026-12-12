@@ -127,10 +127,8 @@ def _is_slurm_job_process() -> bool:
 
 def _parse_slurm_node_list(s: str) -> List[str]:
     nodes = []
-    # Extract "hostname", "hostname[1-2,3,4-5]," substrings
-    p = re.compile(r"(([^\[]+)(?:\[([^\]]+)\])?),?")
-    for m in p.finditer(s):
-        prefix, suffixes = s[m.start(2) : m.end(2)], s[m.start(3) : m.end(3)]
+    # A comma separates hosts outside brackets and suffixes inside brackets.
+    for prefix, suffixes in re.findall(r"([^,\[]+)(?:\[([^\]]+)\])?", s):
         for suffix in suffixes.split(","):
             span = suffix.split("-")
             if len(span) == 1:
