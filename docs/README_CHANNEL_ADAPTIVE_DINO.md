@@ -126,8 +126,8 @@ Go to the docs directory, modifify some paths in launcher_CHAMMI_eval.sh and run
 
 ## License
 
-Cell-DINO code is released under the CC by NC licence See [LICENSE_CELL_DINO_CODE](LICENSE_CELL_DINO_CODE) for additional details.
-Model weights will be released under the FAIR Non-Commercial Research License. See [LICENSE_CELL_DINO_MODELS](LICENSE_CELL_DINO_MODELS) for additional details.
+Cell-DINO code is released under the CC BY 4.0 license. See [LICENSE_CELL_DINO_CODE](../LICENSE_CELL_DINO_CODE) for additional details.
+Model weights will be released under the FAIR Non-Commercial Research License. See [LICENSE_CELL_DINO_MODELS](../LICENSE_CELL_DINO_MODELS) for additional details.
 
 ## Contributing
 
