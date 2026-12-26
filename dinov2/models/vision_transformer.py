@@ -8,7 +8,6 @@
 #   https://github.com/rwightman/pytorch-image-models/tree/master/timm/models/vision_transformer.py
 
 from functools import partial
-import math
 import logging
 from typing import Sequence, Tuple, Union, Callable
 
@@ -18,6 +17,7 @@ import torch.nn as nn
 import torch.utils.checkpoint
 from torch.nn.init import trunc_normal_
 
+from dinov2.layers.patch_embed import make_2tuple
 from dinov2.layers import Mlp, PatchEmbed, SwiGLUFFNFused, MemEffAttention, NestedTensorBlock as Block
 
 
@@ -108,6 +108,13 @@ class DinoVisionTransformer(nn.Module):
 
         self.patch_embed = embed_layer(img_size=img_size, patch_size=patch_size, in_chans=in_chans, embed_dim=embed_dim)
         num_patches = self.patch_embed.num_patches
+        # Custom embedding layers may expose only num_patches.
+        if hasattr(self.patch_embed, "patches_resolution"):
+            self.patch_grid = self.patch_embed.patches_resolution
+        else:
+            image_h, image_w = make_2tuple(img_size)
+            patch_h, patch_w = make_2tuple(patch_size)
+            self.patch_grid = (image_h // patch_h, image_w // patch_w)
 
         self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
         self.pos_embed = nn.Parameter(torch.zeros(1, num_patches + self.num_tokens, embed_dim))
@@ -183,33 +190,35 @@ class DinoVisionTransformer(nn.Module):
         previous_dtype = x.dtype
         npatch = x.shape[1] - 1
         N = self.pos_embed.shape[1] - 1
-        if npatch == N and w == h:
+        # Grid shape matters even when the number of patch tokens is unchanged.
+        patch_h, patch_w = make_2tuple(self.patch_size)
+        # The historical arguments w and h follow the order of the input spatial axes.
+        target_h, target_w = w // patch_h, h // patch_w
+        source_h, source_w = self.patch_grid
+        assert N == source_h * source_w
+        if npatch == N and (target_h, target_w) == (source_h, source_w):
             return self.pos_embed
         pos_embed = self.pos_embed.float()
         class_pos_embed = pos_embed[:, 0]
         patch_pos_embed = pos_embed[:, 1:]
         dim = x.shape[-1]
-        w0 = w // self.patch_size
-        h0 = h // self.patch_size
-        M = int(math.sqrt(N))  # Recover the number of patches in each dimension
-        assert N == M * M
         kwargs = {}
         if self.interpolate_offset:
             # Historical kludge: add a small number to avoid floating point error in the interpolation, see https://github.com/facebookresearch/dino/issues/8
             # Note: still needed for backward-compatibility, the underlying operators are using both output size and scale factors
-            sx = float(w0 + self.interpolate_offset) / M
-            sy = float(h0 + self.interpolate_offset) / M
+            sx = float(target_h + self.interpolate_offset) / source_h
+            sy = float(target_w + self.interpolate_offset) / source_w
             kwargs["scale_factor"] = (sx, sy)
         else:
             # Simply specify an output size instead of a scale factor
-            kwargs["size"] = (w0, h0)
+            kwargs["size"] = (target_h, target_w)
         patch_pos_embed = nn.functional.interpolate(
-            patch_pos_embed.reshape(1, M, M, dim).permute(0, 3, 1, 2),
+            patch_pos_embed.reshape(1, source_h, source_w, dim).permute(0, 3, 1, 2),
             mode="bicubic",
             antialias=self.interpolate_antialias,
             **kwargs,
         )
-        assert (w0, h0) == patch_pos_embed.shape[-2:]
+        assert (target_h, target_w) == patch_pos_embed.shape[-2:]
         patch_pos_embed = patch_pos_embed.permute(0, 2, 3, 1).view(1, -1, dim)
         return torch.cat((class_pos_embed.unsqueeze(0), patch_pos_embed), dim=1).to(previous_dtype)
 
@@ -320,9 +329,10 @@ class DinoVisionTransformer(nn.Module):
         class_tokens = [out[:, 0] for out in outputs]
         outputs = [out[:, 1 + self.num_register_tokens :] for out in outputs]
         if reshape:
-            B, _, w, h = x.shape
+            patch_h, patch_w = make_2tuple(self.patch_size)
+            B, _, height, width = x.shape
             outputs = [
-                out.reshape(B, w // self.patch_size, h // self.patch_size, -1).permute(0, 3, 1, 2).contiguous()
+                out.reshape(B, height // patch_h, width // patch_w, -1).permute(0, 3, 1, 2).contiguous()
                 for out in outputs
             ]
 
